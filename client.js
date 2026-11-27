@@ -1,5 +1,5 @@
 import { extension_settings, renderExtensionTemplateAsync } from '../../../extensions.js';
-import { saveSettingsDebounced, getRequestHeaders, eventSource, event_types } from '../../../script.js';
+import { saveSettingsDebounced, getRequestHeaders, eventSource, event_types } from '../../../../script.js';
 import { chat_completion_sources } from '../../../openai.js';
 
 const MODULE = 'third-party/openai-responses-chat-bridge';
