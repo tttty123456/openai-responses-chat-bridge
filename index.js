@@ -1,16 +1,14 @@
-﻿import http from 'node:http';
 import { TextDecoder } from 'node:util';
 
 export const info = {
     id: 'responses-chat-bridge',
     name: 'OpenAI Responses Chat Bridge',
-    description: 'Translates a local OpenAI Chat Completions endpoint to the OpenAI Responses API.',
+    description: 'Translates OpenAI Chat Completions requests to the Responses API.',
 };
-
-const port = Number(process.env.RESPONSES_BRIDGE_PORT || 8765);
-const upstream = String(process.env.RESPONSES_BRIDGE_URL || '').trim().replace(/\/+$/, '');
-const apiKey = process.env.RESPONSES_BRIDGE_API_KEY || '';
-let server;
+let upstream = String(process.env.RESPONSES_BRIDGE_URL || '').trim().replace(/\/+$/, '');
+let apiKey = process.env.RESPONSES_BRIDGE_API_KEY || '';
+const configToken = process.env.RESPONSES_BRIDGE_CONFIG_TOKEN || '';
+const allowedOrigins = (process.env.RESPONSES_BRIDGE_ALLOWED_ORIGINS || '').split(',').map(value => value.trim()).filter(Boolean);
 
 function responseText(json) {
     return (json.output || []).flatMap(item => item.content || []).filter(part => part.type === 'output_text').map(part => part.text || '').join('');
@@ -19,8 +17,20 @@ function errorText(json) { return json?.error?.message || json?.message || 'Resp
 
 export async function init(router) {
     router.get('/health', (_req, res) => res.json({ ok: true, provider: 'openai-responses' }));
+    router.get('/v1/models', (_req, res) => res.json({ data: [] }));
+    router.post('/config', (req, res) => {
+        const origin = req.get('Origin');
+        if (origin && !allowedOrigins.includes(origin)) return res.status(403).json({ error: 'Origin not allowed' });
+        if (configToken && req.get('X-Bridge-Config-Token') !== configToken) return res.status(403).json({ error: 'Invalid config token' });
+        const endpoint = String(req.body?.endpoint || '').trim().replace(/\/+$/, '');
+        let parsed; try { parsed = new URL(endpoint); } catch { return res.status(400).json({ error: 'Invalid endpoint URL' }); }
+        if (!['http:', 'https:'].includes(parsed.protocol)) return res.status(400).json({ error: 'Only HTTP(S) endpoints are supported' });
+        if (['localhost', '127.0.0.1', '::1'].includes(parsed.hostname)) return res.status(400).json({ error: 'Loopback upstreams are not accepted' });
+        upstream = endpoint; apiKey = String(req.body?.apiKey || '');
+        return res.json({ ok: true });
+    });
     router.post('/v1/chat/completions', async (req, res) => {
-        if (!upstream) return res.status(503).json({ error: { message: 'Set RESPONSES_BRIDGE_URL to the Responses endpoint base URL.' } });
+        if (!upstream) return res.status(503).json({ error: { message: 'Configure RESPONSES_BRIDGE_URL before use.' } });
         const controller = new AbortController();
         req.on('close', () => { if (!res.writableEnded) controller.abort(); });
         try {
@@ -32,31 +42,18 @@ export async function init(router) {
                     ? [{ type: message.role === 'assistant' ? 'output_text' : 'input_text', text: message.content }]
                     : (message.content || []).filter(part => part.type === 'text' || part.type === 'input_text').map(part => ({ type: message.role === 'assistant' ? 'output_text' : 'input_text', text: part.text || '' })),
             }));
-            const payload = {
-                model: body.model,
-                input,
-                stream: Boolean(body.stream),
-                max_output_tokens: body.max_completion_tokens ?? body.max_tokens,
-                temperature: body.temperature,
-                top_p: body.top_p,
-            };
-            if (Array.isArray(body.tools) && body.tools.length) {
-                payload.tools = body.tools.map(tool => ({ type: 'function', name: tool.function?.name, description: tool.function?.description, parameters: tool.function?.parameters, strict: tool.function?.strict }));
-            }
+            const payload = { model: body.model, input, stream: Boolean(body.stream), max_output_tokens: body.max_completion_tokens ?? body.max_tokens, temperature: body.temperature, top_p: body.top_p };
+            if (Array.isArray(body.tools) && body.tools.length) payload.tools = body.tools.map(tool => ({ type: 'function', name: tool.function?.name, description: tool.function?.description, parameters: tool.function?.parameters, strict: tool.function?.strict }));
             for (const key of Object.keys(payload)) if (payload[key] === undefined) delete payload[key];
             const target = upstream.endsWith('/responses') ? upstream : `${upstream}/responses`;
-            const upstreamResponse = await fetch(target, {
-                method: 'POST', headers: { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
-                body: JSON.stringify(payload), signal: controller.signal,
-            });
+            const upstreamResponse = await fetch(target, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) }, body: JSON.stringify(payload), signal: controller.signal });
             if (!upstreamResponse.ok) {
                 const raw = await upstreamResponse.text(); let parsed; try { parsed = JSON.parse(raw); } catch { parsed = { message: raw || upstreamResponse.statusText }; }
                 return res.status(upstreamResponse.status).json({ error: { message: errorText(parsed) } });
             }
             if (!body.stream) {
                 const result = await upstreamResponse.json();
-                const text = responseText(result);
-                return res.json({ id: result.id, object: 'chat.completion', created: Math.floor(Date.now() / 1000), model: result.model || body.model, choices: [{ index: 0, message: { role: 'assistant', content: text }, finish_reason: 'stop' }] });
+                return res.json({ id: result.id, object: 'chat.completion', created: Math.floor(Date.now() / 1000), model: result.model || body.model, choices: [{ index: 0, message: { role: 'assistant', content: responseText(result) }, finish_reason: 'stop' }] });
             }
             res.status(200).set({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
             const decoder = new TextDecoder(); let buffer = ''; let finished = false;
@@ -82,19 +79,4 @@ export async function init(router) {
             return res.status(502).json({ error: { message: error.message || 'Bridge request failed' } });
         }
     });
-    // Optional standalone localhost listener: convenient when the Tavern UI needs a separate OpenAI-compatible base URL.
-    if (process.env.RESPONSES_BRIDGE_STANDALONE === '1') {
-        server = http.createServer(async (req, res) => {
-            if (req.method === 'GET' && req.url === '/health') { res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}'); return; }
-            if (req.method !== 'POST' || req.url !== '/v1/chat/completions') { res.writeHead(404).end(); return; }
-            const chunks = []; for await (const chunk of req) chunks.push(chunk);
-            let body; try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { res.writeHead(400).end(); return; }
-            // Forward through the same Express-mounted route to keep a single protocol implementation.
-            const internal = await fetch(`http://127.0.0.1:${process.env.RESPONSES_BRIDGE_INTERNAL_PORT || 0}/api/plugins/${info.id}/v1/chat/completions`, { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body) }).catch(()=>null);
-            if (!internal) { res.writeHead(501).end('Set RESPONSES_BRIDGE_INTERNAL_PORT to the Tavern port.'); return; }
-            res.writeHead(internal.status, Object.fromEntries(internal.headers)); res.end(Buffer.from(await internal.arrayBuffer()));
-        });
-        server.listen(port, '127.0.0.1');
-    }
 }
-export async function exit() { if (server?.listening) await new Promise(resolve => server.close(resolve)); }

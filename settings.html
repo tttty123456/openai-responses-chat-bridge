@@ -1,0 +1,15 @@
+<div id="responses_bridge_settings" class="responses-bridge-settings extension_settings">
+  <div class="inline-drawer">
+    <div class="inline-drawer-toggle inline-drawer-header"><b>OpenAI Responses Bridge</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div></div>
+    <div class="inline-drawer-content">
+      <label for="responses_bridge_endpoint">Responses API 地址</label><input id="responses_bridge_endpoint" class="text_pole wide100p" type="url" placeholder="https://api.example/v1">
+      <label for="responses_bridge_model">模型 ID</label><input id="responses_bridge_model" class="text_pole wide100p" type="text" placeholder="model-name">
+      <label for="responses_bridge_key">API Key（交由服务器桥接插件保存）</label><input id="responses_bridge_key" class="text_pole wide100p" type="password" autocomplete="off">
+      <label for="responses_bridge_config_token">服务端配置令牌（可选）</label><input id="responses_bridge_config_token" class="text_pole wide100p" type="password" autocomplete="off">
+      <label for="responses_bridge_allowed_origin">服务器环境变量允许的浏览器来源（Origin）</label><input id="responses_bridge_allowed_origin" class="text_pole wide100p" type="text" placeholder="保持服务器侧 RESPONSES_BRIDGE_ALLOWED_ORIGINS 设置一致">
+      <div class="flex-container"><div id="responses_bridge_apply" class="menu_button">应用到 Custom API</div></div>
+      <small id="responses_bridge_status" class="neutral_warning"></small>
+      <small>需要同时安装并启用仓库根目录的 SillyTavern 服务端桥接插件。</small>
+    </div>
+  </div>
+</div>

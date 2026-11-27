@@ -1,0 +1,11 @@
+{
+  "display_name": "OpenAI Responses Bridge",
+  "loading_order": 1,
+  "requires": [],
+  "optional": [],
+  "js": "client.js",
+  "author": "tttty123456",
+  "version": "1.1.0",
+  "homePage": "https://github.com/tttty123456/openai-responses-chat-bridge",
+  "hooks": { "activate": "init" }
+}

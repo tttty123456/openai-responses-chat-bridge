@@ -1,27 +1,34 @@
-# OpenAI Responses Chat Bridge（SillyTavern Server Plugin）
+# OpenAI Responses Bridge — SillyTavern Extension + Server Plugin
 
-服务端插件将 `/api/plugins/responses-chat-bridge/v1/chat/completions` 的 OpenAI Chat Completions 请求转换为上游 `/v1/responses`，并将文本 SSE 转回 Chat Completions 流。
+This repository contains a SillyTavern third-party UI extension plus a server plugin that translates OpenAI Chat Completions requests into the OpenAI Responses API.
 
-## 能力/限制
-- 支持文本消息、手动模型名、可选 Bearer key、普通回复和流式文本。
-- 工具调用、多模态、WebSocket、自动模型发现暂未实现。`install.ps1` 仅将目录复制到已知插件路径；它不是 APK 内安装器，也不会更改宿主插件开关。
-- 这是服务端桥接器；SillyDroid 的插件 loader 默认关闭(`enableServerPlugins: false`)。必须确认宿主支持启用并将目录装入运行时 `plugins/` 后，插件才能加载。该目录无 UI 连接源注入；使用方式是另行指向桥接 URL 的 OpenAI-compatible 客户端/扩展。
-- API key 从 `RESPONSES_BRIDGE_API_KEY` 环境变量读取，不写入包内。
+## Install the UI extension
 
-## 配置
-启动 SillyTavern 前设置：
-- `RESPONSES_BRIDGE_URL=https://api.example/v1`（也可写完整 `/responses`）
-- `RESPONSES_BRIDGE_API_KEY=...`（可选）
+In SillyTavern, open **Extensions → Install extension** and enter:
 
-服务器插件路由挂载在 Tavern 同源：
-`http://127.0.0.1:<TAVERN_PORT>/api/plugins/responses-chat-bridge/v1/chat/completions`
+`https://github.com/tttty123456/openai-responses-chat-bridge`
 
-健康检查：`/api/plugins/responses-chat-bridge/health`。
+Reload SillyTavern. The extension settings panel appears under Extensions. It can apply a configured bridge endpoint and model to the built-in Custom API source.
 
-## SillyDroid 安装
-1. 备份酒馆数据并确认 SillyDroid 设置中“Server Plugins”可启用。当前 APK 默认值是关闭的；在该开关不开放时，仅复制此文件夹不会生效。
-2. 将整个文件夹 `responses-bridge-plugin`复制到运行时可持久化的 SillyTavern `plugins/` 目录。
-3. 在服务进程环境中设置上述变量，完全停止再启动酒馆。
-4. 打开 health URL，确认返回 `{"ok":true}`。
+## Server plugin requirement
 
-运行时插件目录在这份 APK 上还未通过设备验证；此交付是标准 SillyTavern server plugin 文件夹，是否可直接注入当前 SillyDroid 取决于其 `plugins/` 挂载路径和 server plugin 开关。
+The repository-root `index.js` is a separate SillyTavern server plugin. Install it in the server's scanned `plugins/responses-bridge-plugin/` directory and enable `enableServerPlugins: true` in `config.yaml`. The server plugin loader in SillyDroid's bundled SillyTavern defaults to disabled; the APK may not expose this setting or a writable plugin directory.
+
+Configure before startup with:
+
+- `RESPONSES_BRIDGE_URL=https://api.example/v1` (or a complete `/responses` URL)
+- `RESPONSES_BRIDGE_API_KEY=...` (optional)
+- `RESPONSES_BRIDGE_CONFIG_TOKEN=...` (optional; required as the UI's configuration token when set)
+- `RESPONSES_BRIDGE_ALLOWED_ORIGINS=https://tavern.example` (optional comma-separated browser origins permitted to change upstream settings; set this and a config token when using the UI configuration route). The UI page origin must match an allowed entry.
+
+The server route is `/api/plugins/responses-chat-bridge/v1/chat/completions`; health check is `/api/plugins/responses-chat-bridge/health`.
+
+## Supported scope
+
+Text messages, manually selected model, non-streaming responses and text SSE. Tool calls, multimodal content, WebSocket, and automatic model discovery are not implemented. The UI extension does not monkey-patch SillyTavern's generation code and does not replace its native provider list. The server plugin must be loaded separately for the bridge route to work.
+
+The extension stores its settings through SillyTavern's extension settings. Treat a shared Tavern instance as trusted before entering API credentials.
+
+## Verification
+
+The manifest/client/template follow the bundled SillyTavern third-party extension layout. Syntax and runtime installation on a SillyDroid device have not been verified; server plugin scanning is separately gated by the setting above.
